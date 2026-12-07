@@ -120,6 +120,8 @@ export interface GroupInvite {
   participants: Participant[]
   /** The agreed spot, once someone locks one in. */
   decision?: GroupDecision | null
+  /** The group's vote & veto poll, so every joiner finds the same one. */
+  pollId?: string
 }
 
 /** Stored under `/api/polls` for 7 days; anyone with the link can vote. */

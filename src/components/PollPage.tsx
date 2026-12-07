@@ -22,11 +22,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/
 
 const REFRESH_MS = 10_000
 
-function Frame({ children }: { children: ReactNode }) {
+function Frame({ children, backHref = '/' }: { children: ReactNode; backHref?: string }) {
   return (
     <div className="min-h-screen bg-background">
       <header className="border-b bg-card/80 px-4 py-2.5 backdrop-blur">
-        <a href="/" className="flex w-fit items-center gap-2.5">
+        <a href={backHref} className="flex w-fit items-center gap-2.5">
           <div className="grid h-9 w-9 place-items-center rounded-xl bg-primary text-base font-black text-primary-foreground">
             V
           </div>
@@ -96,6 +96,8 @@ function WinnerBanner({
 export function PollPage({ pollId }: { pollId: string }) {
   const [poll, setPoll] = useState<GroupPoll | null>(null)
   const [loading, setLoading] = useState(true)
+  // Where "Back to VennSpot" goes: the poll's group when it has one.
+  const backHref = poll?.groupId ? `/g/${poll.groupId}` : '/'
   const [error, setError] = useState<string | null>(null)
   const [myVotes, setMyVotes] = useState<Record<string, VoteKind>>(() => readMyVotes(pollId))
   const [pending, setPending] = useState<string | null>(null)
@@ -161,12 +163,15 @@ export function PollPage({ pollId }: { pollId: string }) {
   }, [poll])
 
   const castVote = async (venueId: string, vote: VoteKind) => {
-    if (!poll || myVotes[venueId]) return
+    if (!poll) return
+    const previous = myVotes[venueId] ?? null
+    // Tapping your current choice again retracts it; the other one switches it.
+    const next = previous === vote ? null : vote
     setPending(venueId)
     try {
-      const updated = await submitVote(poll.id, venueId, vote)
+      const updated = await submitVote(poll.id, venueId, next, previous)
       setPoll(updated)
-      setMyVotes(saveMyVote(pollId, venueId, vote))
+      setMyVotes(saveMyVote(pollId, venueId, next))
       setError(null)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not record your vote.')
@@ -177,7 +182,7 @@ export function PollPage({ pollId }: { pollId: string }) {
 
   if (loading) {
     return (
-      <Frame>
+      <Frame backHref={backHref}>
         <p className="py-10 text-center text-sm text-muted-foreground">Loading poll…</p>
       </Frame>
     )
@@ -185,7 +190,7 @@ export function PollPage({ pollId }: { pollId: string }) {
 
   if (!poll) {
     return (
-      <Frame>
+      <Frame backHref={backHref}>
         <Card>
           <CardHeader>
             <CardTitle>Poll not found</CardTitle>
@@ -195,7 +200,7 @@ export function PollPage({ pollId }: { pollId: string }) {
           </CardHeader>
           <CardContent>
             <a
-              href="/"
+              href={backHref}
               className="inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"
             >
               <ArrowLeft className="h-3.5 w-3.5" /> Start a new VennSpot
@@ -207,10 +212,10 @@ export function PollPage({ pollId }: { pollId: string }) {
   }
 
   return (
-    <Frame>
+    <Frame backHref={backHref}>
       <div>
         <a
-          href="/"
+          href={backHref}
           className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
         >
           <ArrowLeft className="h-3 w-3" /> Back to VennSpot
@@ -308,7 +313,7 @@ export function PollPage({ pollId }: { pollId: string }) {
                       size="sm"
                       variant={mine === 'up' ? 'default' : 'outline'}
                       aria-pressed={mine === 'up'}
-                      disabled={Boolean(mine) || pending === venue.id}
+                      disabled={pending === venue.id}
                       onClick={() => castVote(venue.id, 'up')}
                     >
                       👍 In <span className="tabular-nums">{votes.up}</span>
@@ -317,14 +322,15 @@ export function PollPage({ pollId }: { pollId: string }) {
                       size="sm"
                       variant={mine === 'veto' ? 'destructive' : 'outline'}
                       aria-pressed={mine === 'veto'}
-                      disabled={Boolean(mine) || pending === venue.id}
+                      disabled={pending === venue.id}
                       onClick={() => castVote(venue.id, 'veto')}
                     >
                       👎 Veto <span className="tabular-nums">{votes.veto}</span>
                     </Button>
                     {mine && (
                       <span className="text-[11px] text-muted-foreground">
-                        You voted {mine === 'up' ? 'in' : 'veto'} on this one.
+                        You voted {mine === 'up' ? 'in' : 'veto'} on this one. Tap it again to
+                        undo.
                       </span>
                     )}
                   </div>
@@ -336,8 +342,9 @@ export function PollPage({ pollId }: { pollId: string }) {
       })}
 
       <p className="pb-4 text-center text-[10px] text-muted-foreground">
-        Tallies refresh every 10 seconds. One vote per spot per browser. Metro times
-        (~) are estimated from the nearest stations, not a live timetable.
+        Tallies refresh every 10 seconds. One vote per spot per browser — tap your vote
+        again to undo it, or the other button to switch. Metro times (~) are estimated
+        from the nearest stations, not a live timetable.
       </p>
     </Frame>
   )

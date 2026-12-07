@@ -8,13 +8,25 @@ export interface KvNamespaceLike {
   put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>
 }
 
+/** The slice of D1 these Functions use. */
+export interface D1PreparedStatementLike {
+  bind(...values: unknown[]): D1PreparedStatementLike
+  first<T = unknown>(column?: string): Promise<T | null>
+  run(): Promise<unknown>
+}
+
+export interface D1DatabaseLike {
+  prepare(query: string): D1PreparedStatementLike
+}
+
 export interface Env {
   GOOGLE_PLACES_API_KEY?: string
   ORS_API_KEY?: string
   MOCK_MODE?: string
-  /** Bound as POLLS on Cloudflare; absent locally, where an in-memory store stands in. */
+  /** The real database: every group and poll is one row. Free plan, no login. */
+  DB?: D1DatabaseLike
+  /** Legacy KV namespaces, still read when DB is not bound. */
   POLLS?: KvNamespaceLike
-  /** Optional dedicated namespace for group invites; falls back to POLLS. */
   GROUPS?: KvNamespaceLike
 }
 

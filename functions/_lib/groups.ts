@@ -8,6 +8,7 @@ import {
   type TravelProfile,
 } from '../../src/types'
 import { clampNumber, isFiniteNumber, type Env } from './http'
+import { docStore } from './store'
 
 /** Invite links live as long as polls: seven days. */
 export const GROUP_TTL_SECONDS = 7 * 24 * 60 * 60
@@ -26,37 +27,10 @@ export function createGroupId(): string {
   return Array.from(bytes, (byte) => ID_ALPHABET[byte % ID_ALPHABET.length]).join('')
 }
 
-interface StoredGroup {
-  value: string
-  expiresAt: number
-}
-
-/**
- * Local development has no KV binding, so groups live in this module's Map for
- * the life of the dev server. Deployed, KV (GROUPS, else POLLS) is used.
- */
-const memory = new Map<string, StoredGroup>()
-
 const keyFor = (id: string) => `group:${id}`
 
-const store = (env: Env) => env.GROUPS ?? env.POLLS
-
 export async function readGroup(env: Env, id: string): Promise<GroupInvite | null> {
-  const kv = store(env)
-  let raw: string | null = null
-
-  if (kv) {
-    raw = await kv.get(keyFor(id))
-  } else {
-    const entry = memory.get(id)
-    if (!entry) return null
-    if (entry.expiresAt <= Date.now()) {
-      memory.delete(id)
-      return null
-    }
-    raw = entry.value
-  }
-
+  const raw = await docStore(env).get(keyFor(id))
   if (!raw) return null
 
   try {
@@ -75,15 +49,7 @@ export async function readGroup(env: Env, id: string): Promise<GroupInvite | nul
  */
 export async function writeGroup(env: Env, group: GroupInvite): Promise<void> {
   const stored: GroupInvite = { ...group, expiresAt: groupExpiry() }
-  const value = JSON.stringify(stored)
-  const kv = store(env)
-
-  if (kv) {
-    await kv.put(keyFor(group.id), value, { expirationTtl: GROUP_TTL_SECONDS })
-    return
-  }
-
-  memory.set(group.id, { value, expiresAt: Date.now() + GROUP_TTL_SECONDS * 1000 })
+  await docStore(env).put(keyFor(group.id), JSON.stringify(stored), GROUP_TTL_SECONDS)
 }
 
 /** Validates one person, including the coordinates a friend shares. */

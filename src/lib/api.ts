@@ -169,15 +169,20 @@ export async function fetchPoll(id: string): Promise<GroupPoll> {
   return data.poll
 }
 
+/**
+ * `vote: null` retracts the vote, and `previous` is the choice this browser
+ * already had, so switching or undoing updates the tally instead of adding one.
+ */
 export async function submitVote(
   id: string,
   venueId: string,
-  vote: 'up' | 'veto',
+  vote: 'up' | 'veto' | null,
+  previous: 'up' | 'veto' | null = null,
 ): Promise<GroupPoll> {
   const response = await fetch('/api/polls/vote', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ id, venueId, vote }),
+    body: JSON.stringify({ id, venueId, vote, previous }),
   })
   if (!response.ok) throw new ApiError(await failureText(response, '/api/polls/vote'))
 
@@ -220,6 +225,34 @@ const planBody = (input: GroupPlanInput) => ({
     color,
   })),
 })
+
+/**
+ * Creates the shared plan if this browser does not have one yet, so every
+ * plan — not just an explicitly shared invite — lives in the database and
+ * every device that opens /g/:id sees the same people, names and settings.
+ */
+export interface SavedPlanRef {
+  id: string
+  expiresAt: string
+  pollId?: string
+}
+
+export async function ensureGroupInvite(
+  id: string | null,
+  input: GroupPlanInput,
+): Promise<SavedPlanRef> {
+  if (id) {
+    try {
+      const saved = await updateGroupInvite(id, input)
+      return { id: saved.id, expiresAt: saved.expiresAt, pollId: saved.pollId }
+    } catch (err) {
+      // A 404 means the seven-day row expired; fall through and recreate it.
+      if (!(err instanceof ApiError) || err.status !== 404) throw err
+    }
+  }
+  const created = await createGroupInvite(input)
+  return { id: created.id, expiresAt: created.expiresAt }
+}
 
 /** Saves the plan server-side and returns the short /join/:id invite. */
 export async function createGroupInvite(

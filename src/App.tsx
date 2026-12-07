@@ -10,13 +10,13 @@ import { VenuesSection } from '@/components/VenuesSection'
 import {
   ApiError,
   createGroupInvite,
+  ensureGroupInvite,
   fetchGroupInvite,
   fetchTravelTimes,
   fetchVenues,
-  updateGroupInvite,
   type TravelMatrix,
 } from '@/lib/api'
-import { mergeGroupParticipants, newParticipantId, planSignature } from '@/lib/groups'
+import { newParticipantId, planSignature } from '@/lib/groups'
 import { groupSpreadKm, searchRadiusKm, weightedCentroid } from '@/lib/geo'
 import { reverseGeocode, type PlaceResult } from '@/lib/photon'
 import { rankVenues } from '@/lib/ranking'
@@ -49,7 +49,7 @@ const LOCATION_BLOCKED =
 const storedSession = readSession()
 const initialShare = restoreSession(window.location.hash)
 
-export default function App() {
+export default function App({ groupId }: { groupId?: string } = {}) {
   const [participants, setParticipants] = useState<Participant[]>(initialShare?.participants ?? [])
   const [venues, setVenues] = useState<Venue[]>([])
   const [matrix, setMatrix] = useState<TravelMatrix>({})
@@ -87,16 +87,17 @@ export default function App() {
   const [clock, setClock] = useState(() => new Date())
   const [refreshToken, setRefreshToken] = useState(0)
   // A link carrying `g=` owns the plan; otherwise resume this browser's group.
-  const linkedGroupId = initialShare?.group ?? storedSession?.inviteId ?? null
+  const linkedGroupId = groupId ?? initialShare?.group ?? storedSession?.inviteId ?? null
   const [invite, setInvite] = useState<{
     id: string
     url: string
     expiresAt?: string
+    pollId?: string
   } | null>(() =>
     linkedGroupId
       ? {
           id: linkedGroupId,
-          url: `${window.location.origin}/join/${linkedGroupId}`,
+          url: `${window.location.origin}/g/${linkedGroupId}`,
         }
       : null,
   )
@@ -150,12 +151,16 @@ export default function App() {
     )
   }, [shareHash])
 
+  // A shared plan is shared by its group link, so the receiver loads the same
+  // rows (and later edits), not a frozen copy of this device's state.
   const shareUrl = useMemo(
     () =>
-      `${window.location.origin}${window.location.pathname}${
-        shareHash ? `#${shareHash}` : ''
-      }`,
-    [shareHash],
+      invite
+        ? `${window.location.origin}/g/${invite.id}`
+        : `${window.location.origin}${window.location.pathname}${
+            shareHash ? `#${shareHash}` : ''
+          }`,
+    [invite, shareHash],
   )
 
   // Candidate venues + one travel matrix, fetched only when the group or mood
@@ -210,8 +215,12 @@ export default function App() {
 
   const inviteId = invite?.id
   const syncedPlanSignature = useRef('')
-  const groupHydrated = useRef(false)
+  // A brand-new plan is ours to write: nothing has to be pulled first.
+  const groupHydrated = useRef(true)
   const groupGone = useRef(false)
+  // The first pull from the database always wins over whatever this browser
+  // restored from its own hash, so a shared link shows the group's truth.
+  const firstPull = useRef(true)
 
   /** Drops the link to a shared plan but keeps everyone and the settings. */
   const stopSyncing = useCallback((message?: string) => {
@@ -264,12 +273,23 @@ export default function App() {
 
         const signature = planSignature(group)
         if (signature === syncedPlanSignature.current) return
-        // Local edits not pushed yet win until they land.
-        if (latestPlanSignature.current !== syncedPlanSignature.current) return
+        // Local edits not pushed yet win until they land (never on the first
+        // pull, where the database is the only thing that has been agreed).
+        if (
+          !firstPull.current &&
+          latestPlanSignature.current !== syncedPlanSignature.current
+        ) {
+          return
+        }
+        firstPull.current = false
         syncedPlanSignature.current = signature
 
+        // The database row is the source of truth, so a rename, a new
+        // traveller or a changed mode on another device lands here too.
         setParticipants(
-          mergeGroupParticipants([], group.participants, removedParticipantIds.current),
+          group.participants.filter(
+            (person) => !removedParticipantIds.current.has(person.id),
+          ),
         )
         setMood(group.mood)
         setFairness(group.fairness)
@@ -277,11 +297,14 @@ export default function App() {
         setMeetTime(group.meetTime)
         setGroupTitle(group.title ?? '')
         setDecision(group.decision ?? null)
-        setInvite((previous) =>
-          previous && previous.expiresAt !== group.expiresAt
-            ? { ...previous, expiresAt: group.expiresAt }
-            : previous,
-        )
+        setInvite((previous) => {
+          if (!previous) return previous
+          const pollId = group.pollId ?? previous.pollId
+          if (previous.expiresAt === group.expiresAt && previous.pollId === pollId) {
+            return previous
+          }
+          return { ...previous, expiresAt: group.expiresAt, pollId }
+        })
       } catch (error) {
         // A 404 means the 7-day plan is genuinely gone; anything else is a
         // transient hiccup and the next tick retries.
@@ -294,7 +317,7 @@ export default function App() {
     }
 
     void pull()
-    const timer = window.setInterval(pull, 8_000)
+    const timer = window.setInterval(pull, 5_000)
     return () => {
       cancelled = true
       controller.abort()
@@ -302,9 +325,11 @@ export default function App() {
     }
   }, [inviteId, tabVisible])
 
-  // Push local edits (a moved pin, a new mood) so other devices see them.
+  // Push local edits (a moved pin, a renamed friend, a new mood) so other
+  // devices see them. The plan is created in the database on the first push,
+  // so even a plan that was never shared lives somewhere durable.
   useEffect(() => {
-    if (!inviteId || participants.length === 0) return
+    if (participants.length === 0) return
     if (!groupHydrated.current) return
     if (planFingerprint === syncedPlanSignature.current) return
 
@@ -319,13 +344,15 @@ export default function App() {
     }
     const timer = window.setTimeout(async () => {
       try {
-        const saved = await updateGroupInvite(inviteId, plan)
+        const saved = await ensureGroupInvite(inviteId ?? null, plan)
+        // The row already holds exactly this plan; do not echo it back.
         syncedPlanSignature.current = planFingerprint
-        if (saved.expiresAt) {
-          setInvite((previous) =>
-            previous ? { ...previous, expiresAt: saved.expiresAt } : previous,
-          )
-        }
+        setInvite({
+          id: saved.id,
+          url: `${window.location.origin}/g/${saved.id}`,
+          expiresAt: saved.expiresAt,
+          pollId: saved.pollId,
+        })
       } catch {
         // The next edit or poll retries.
       }
@@ -717,6 +744,7 @@ export default function App() {
               mood={mood}
               fairness={fairness}
               groupId={invite?.id ?? null}
+              groupPollId={invite?.pollId ?? null}
             />
           </div>
         </aside>

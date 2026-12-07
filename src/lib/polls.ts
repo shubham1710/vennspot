@@ -18,12 +18,15 @@ export function readMyVotes(pollId: string): Record<string, VoteKind> {
   }
 }
 
+/** Records this browser's choice; `null` retracts it again. */
 export function saveMyVote(
   pollId: string,
   venueId: string,
-  vote: VoteKind,
+  vote: VoteKind | null,
 ): Record<string, VoteKind> {
-  const next = { ...readMyVotes(pollId), [venueId]: vote }
+  const next = { ...readMyVotes(pollId) }
+  if (vote) next[venueId] = vote
+  else delete next[venueId]
   try {
     window.localStorage.setItem(keyFor(pollId), JSON.stringify(next))
   } catch {

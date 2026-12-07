@@ -19,7 +19,7 @@ Build **VennSpot**, a fast, mobile-first web application that helps groups of 2�
 * **Geocoding / Search Autocomplete:** **Photon API** (`https://photon.komoot.io/api/`) — free, no API key, typo-tolerant search with lat/lon biasing
 * **Travel-Time Matrix:** **OpenRouteService Matrix V2 API** (use **`https://api.heigit.org`**, NOT the deprecated `api.openrouteservice.org`)
 * **Mood Venues & Ratings:** **Google Places API (New) — Nearby Search** (proxied via serverless function with strict `X-Goog-FieldMask`)
-* **Hosting, API Proxy & Poll Storage:** **Cloudflare Pages + Cloudflare Pages Functions + Cloudflare KV** (free tier for storing lightweight Vote & Veto polls)
+* **Hosting, API Proxy & Poll Storage:** **Cloudflare Pages + Cloudflare Pages Functions + Cloudflare D1** (free tier; one `docs` row per group plan or poll, KV kept as a legacy fallback)
 
 ---
 
@@ -129,7 +129,7 @@ export interface GroupPoll {
   🚗 Rahul: 16m | 🛵 Priya: 19m | 🚗 You: 18m
   🗺️ [Google Maps Link]
   ```
-* **Live group invite:** **"Invite friends to add their location"** saves the whole plan at `/api/groups` and returns a short `/join/:id` link (7-day TTL). Friends open it, add their name + location (GPS or search), and every visible tab polls the group every 8 s, so the organiser's pins and rankings update without a reload. A hidden tab stops polling entirely and catches up the moment it is shown, so idle phones cannot drain the free plan's KV quota.
+* **Live shared plan:** every plan lives in D1 from the first edit (the app creates the row itself), and is shared by its short `/g/:id` link — the "Copy link" / WhatsApp share use it instead of a hash snapshot. Friends can also open `/join/:id` to add their name + location, and every visible tab polls the row every 5 s, so pins, **names**, moods and rankings update without a reload. A hidden tab stops polling entirely and catches up the moment it is shown, so idle phones cannot drain the free plan's KV quota.
 * **Cross-device sync:** the stored group is the lightweight shared DB — it holds the full plan (people, mood, fairness, metro preference, meet time, an optional plan name, and the agreed spot). Each device pulls it every 8 s and pushes its own edits back (debounced, guarded by a plan fingerprint so two tabs cannot ping-pong). The group id rides in the share link's `#g=` parameter, so opening a copied link on another phone resumes the same live plan instead of a static snapshot.
 * **Lock the decision:** any card can be **locked in**, which writes `{ venueId, name, lat, lng }` to the shared plan so every phone shows the same banner instead of a private selection. The banner offers an `.ics` calendar download and an Unlock action; a poll's winner can also be posted into its group through `/api/groups/decide`.
 * **Group lifecycle:** every write renews the 7-day window, the invite box shows the expiry date and lets anyone rename the plan, and a device can stop syncing without losing the people. A dead link drops its `#g=` and says the plan expired rather than retrying a 404 forever.
@@ -138,7 +138,7 @@ export interface GroupPoll {
 * **Explain the pick:** the top card states the worst commute and who the choice saves time for versus the runner-up, turning the 0–100 score into something defensible in the group chat.
 * **Cost and abuse guards:** `/api/places` and `/api/matrix` are rate-limited per IP in the serving isolate's memory and cache identical searches for a few minutes in the Cache API. Search traffic never reads or writes KV, so it cannot eat into the shared plan's 1,000 daily writes; a forwarded link cannot burn the month's Google or ORS quota either.
 * **Shareability:** Open Graph/Twitter tags and a web app manifest with icons make the link unfurl in WhatsApp and install to a phone's home screen; the results panel offers the native share sheet when the browser has one.
-* **Zero-Login "Vote & Veto" Poll:** Clicking **"Create Group Poll"** saves the top 5 venues to Cloudflare KV (`/api/polls`) with a 7-day TTL and returns a short shareable URL (`/poll/:id`). Anyone with the link can tap **👍 In** or **👎 Veto** (tracked via `localStorage` to prevent casual double-voting) and see the live winning spot.
+* **Zero-Login "Vote & Veto" Poll:** Clicking **"Create Group Poll"** saves the top 5 venues to Cloudflare KV (`/api/polls`) with a 7-day TTL and returns a short shareable URL (`/poll/:id`). Anyone with the link can tap **👍 In** or **👎 Veto**, switch it to the other button, or tap it again to undo (the browser remembers its own choice in `localStorage` and sends it back so the tally moves instead of stacking). The poll is stored on its group plan, so the `/join/:id` page and the plan's "Vote & veto" card link everyone to the same poll, and "Back to VennSpot" from a poll returns to `/g/:id`.
 
 ---
 

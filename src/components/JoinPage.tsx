@@ -3,7 +3,6 @@ import { CheckCircle2, Crosshair, ExternalLink, MapPin } from 'lucide-react'
 import { fetchGroupInvite, joinGroupInvite } from '@/lib/api'
 import { weightedCentroid } from '@/lib/geo'
 import { newParticipantId } from '@/lib/groups'
-import { encodeShareState } from '@/lib/share'
 import {
   DEFAULT_CENTER,
   FAIRNESS_LABELS,
@@ -153,18 +152,6 @@ export function JoinPage({ groupId }: { groupId: string }) {
     }
   }
 
-  const picksHash = useMemo(() => {
-    if (!joined) return ''
-    return encodeShareState({
-      participants: joined.participants,
-      mood: joined.mood,
-      fairness: joined.fairness,
-      metroFriendly: false,
-      meetTime: { mode: 'now' },
-      selectedVenueId: null,
-    })
-  }, [joined])
-
   if (loading) {
     return (
       <Shell>
@@ -232,6 +219,18 @@ export function JoinPage({ groupId }: { groupId: string }) {
             ))}
           </div>
 
+          {group.pollId && (
+            <a
+              href={`/poll/${group.pollId}`}
+              className="flex items-center justify-between gap-2 rounded-lg border border-primary/30 bg-accent/40 px-3 py-2"
+            >
+              <span className="text-xs font-medium">The group is voting on the shortlist</span>
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary">
+                Vote now <ExternalLink className="h-3 w-3" />
+              </span>
+            </a>
+          )}
+
           {joined ? (
             <div className="space-y-2 rounded-lg border border-dashed p-3">
               <p className="flex items-center gap-1.5 text-xs font-medium text-foreground">
@@ -239,7 +238,7 @@ export function JoinPage({ groupId }: { groupId: string }) {
                 Your location is saved. Everyone in the group sees you now.
               </p>
               <a
-                href={`/${picksHash ? `#${picksHash}` : ''}`}
+                href={`/g/${group.id}`}
                 className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
               >
                 See the group&apos;s fair picks <ExternalLink className="h-3 w-3" />

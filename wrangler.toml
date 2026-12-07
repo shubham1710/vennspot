@@ -2,6 +2,12 @@ name = "vennspot"
 compatibility_date = "2026-12-07"
 pages_build_output_dir = "dist"
 
+[[d1_databases]]
+binding = "DB"
+database_name = "vennspot-db"
+database_id = "88afb529-8b92-4add-94b0-5171af7ccf89"
+
+# Legacy store, still read when DB is not bound.
 [[kv_namespaces]]
 binding = "POLLS"
 id = "c754655ba48a40b387981b18d430af81"

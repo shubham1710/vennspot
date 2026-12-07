@@ -12,6 +12,7 @@ import {
   type TravelProfile,
 } from '../../src/types'
 import { clampNumber, isFiniteNumber, type Env } from './http'
+import { docStore } from './store'
 
 /** Seven days, as the spec asks. */
 export const POLL_TTL_SECONDS = 7 * 24 * 60 * 60
@@ -31,34 +32,10 @@ export function createPollId(): string {
   return Array.from(bytes, (byte) => ID_ALPHABET[byte % ID_ALPHABET.length]).join('')
 }
 
-export interface StoredPoll {
-  value: string
-  expiresAt: number
-}
-
-/**
- * Local development has no KV binding, so polls live in this module's Map for
- * the life of the dev server. Deployed, `env.POLLS` is used instead.
- */
-const memory = new Map<string, StoredPoll>()
-
 const keyFor = (id: string) => `poll:${id}`
 
 export async function readPoll(env: Env, id: string): Promise<GroupPoll | null> {
-  let raw: string | null = null
-
-  if (env.POLLS) {
-    raw = await env.POLLS.get(keyFor(id))
-  } else {
-    const entry = memory.get(id)
-    if (!entry) return null
-    if (entry.expiresAt <= Date.now()) {
-      memory.delete(id)
-      return null
-    }
-    raw = entry.value
-  }
-
+  const raw = await docStore(env).get(keyFor(id))
   if (!raw) return null
 
   try {
@@ -71,33 +48,36 @@ export async function readPoll(env: Env, id: string): Promise<GroupPoll | null> 
 }
 
 export async function writePoll(env: Env, poll: GroupPoll): Promise<void> {
-  const value = JSON.stringify(poll)
-
-  if (env.POLLS) {
-    await env.POLLS.put(keyFor(poll.id), value, { expirationTtl: POLL_TTL_SECONDS })
-    return
-  }
-
-  memory.set(poll.id, { value, expiresAt: Date.now() + POLL_TTL_SECONDS * 1000 })
+  await docStore(env).put(keyFor(poll.id), JSON.stringify(poll), POLL_TTL_SECONDS)
 }
+
+export type VoteKind = keyof PollVote
 
 /**
  * KV has no atomic increment, so this is a read-modify-write. That is fine for
  * a casual group vote; two identical clicks in the same instant may collide.
+ *
+ * `previous` is the choice this browser had already recorded, so switching
+ * from 👍 to 👎 — or retracting with `vote: null` — keeps the tally honest.
  */
 export async function recordVote(
   env: Env,
   poll: GroupPoll,
   venueId: string,
-  vote: 'up' | 'veto',
+  vote: VoteKind | null,
+  previous: VoteKind | null = null,
 ): Promise<GroupPoll> {
+  // Tapping the same choice twice is a no-op, not a second vote.
+  if (previous === vote) return poll
+
   const current = poll.votes[venueId] ?? { up: 0, veto: 0 }
+  const next: PollVote = { ...current }
+  if (previous) next[previous] = Math.max(0, next[previous] - 1)
+  if (vote) next[vote] += 1
+
   const updated: GroupPoll = {
     ...poll,
-    votes: {
-      ...poll.votes,
-      [venueId]: { ...current, [vote]: current[vote] + 1 },
-    },
+    votes: { ...poll.votes, [venueId]: next },
   }
   await writePoll(env, updated)
   return updated

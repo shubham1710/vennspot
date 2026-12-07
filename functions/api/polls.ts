@@ -1,4 +1,5 @@
 import type { GroupPoll } from '../../src/types'
+import { readGroup, writeGroup } from '../_lib/groups'
 import { json, type PagesFunction } from '../_lib/http'
 import {
   createPollId,
@@ -65,6 +66,13 @@ export const onRequest: PagesFunction = async ({ request, env }) => {
   }
 
   await writePoll(env, poll)
+
+  // Hang the poll on the shared plan, so anyone opening the /join/:id link
+  // sees this vote instead of starting another one.
+  if (groupId) {
+    const group = await readGroup(env, groupId)
+    if (group) await writeGroup(env, { ...group, pollId: poll.id })
+  }
 
   return json({ poll, url: `${url.origin}/poll/${poll.id}` }, 201)
 }

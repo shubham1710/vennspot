@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Env } from '../_lib/http'
 import { POLL_TTL_SECONDS } from '../_lib/polls'
+import { onRequest as groups } from './groups'
 import { onRequest } from './polls'
 import { onRequest as vote } from './polls/vote'
 
@@ -87,6 +88,70 @@ describe('/api/polls', () => {
     expect(stored.body.poll.votes.v1).toEqual({ up: 1, veto: 2 })
   })
 
+  it('switches and retracts a vote instead of stacking a second one', async () => {
+    const { body } = await create()
+    const id = body.poll.id
+
+    await castVote({ id, venueId: 'v1', vote: 'up' })
+
+    const switched = await castVote({ id, venueId: 'v1', vote: 'veto', previous: 'up' })
+    expect(switched.body.poll.votes.v1).toEqual({ up: 0, veto: 1 })
+
+    const undone = await castVote({ id, venueId: 'v1', vote: null, previous: 'veto' })
+    expect(undone.body.poll.votes.v1).toEqual({ up: 0, veto: 0 })
+
+    // A repeat of the same choice is a no-op, not a second vote.
+    const repeated = await castVote({ id, venueId: 'v2', vote: 'up', previous: 'up' })
+    expect(repeated.body.poll.votes.v2).toEqual({ up: 0, veto: 0 })
+
+    // A stale `previous` never drives the tally below zero.
+    const stale = await castVote({ id, venueId: 'v2', vote: null, previous: 'up' })
+    expect(stale.body.poll.votes.v2).toEqual({ up: 0, veto: 0 })
+  })
+
+  it('hangs a group poll on the shared plan so joiners find it', async () => {
+    const plan = {
+      mood: 'FOOD',
+      fairness: 'MAJORITY_RULES',
+      metroFriendly: false,
+      meetTime: { mode: 'now' },
+      participants: [
+        { id: 'a', label: 'You', lat: 12.9716, lng: 77.5946, profile: 'driving-car' },
+        { id: 'b', label: 'Rahul', lat: 12.9352, lng: 77.6245, profile: 'cycling-regular' },
+      ],
+    }
+    const created = await groups({ request: post('http://localhost/api/groups', plan), env: {} })
+    const groupId = ((await created.json()) as { group: { id: string } }).group.id
+
+    const pollResponse = await onRequest({
+      request: post('http://localhost/api/polls', { ...payload, groupId }),
+      env: {},
+    })
+    const poll = ((await pollResponse.json()) as { poll: { id: string } }).poll
+
+    const readBack = await groups({
+      request: new Request(`http://localhost/api/groups?id=${groupId}`),
+      env: {},
+    })
+    const group = ((await readBack.json()) as { group: { pollId?: string } }).group
+    expect(group.pollId).toBe(poll.id)
+
+    // A later plan sync must not drop the poll again.
+    await groups({
+      request: new Request(`http://localhost/api/groups`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: groupId, ...plan }),
+      }),
+      env: {},
+    })
+    const afterSync = await groups({
+      request: new Request(`http://localhost/api/groups?id=${groupId}`),
+      env: {},
+    })
+    expect(((await afterSync.json()) as { group: { pollId?: string } }).group.pollId).toBe(poll.id)
+  })
+
   it('rejects malformed creates', async () => {
     const cases = [
       { ...payload, mood: 'PARTY' },
@@ -109,6 +174,10 @@ describe('/api/polls', () => {
     const foreign = await castVote({ id: body.poll.id, venueId: 'not-here', vote: 'up' })
     expect(foreign.response.status).toBe(400)
     expect((await castVote({ id: body.poll.id, venueId: 'v1', vote: 'maybe' })).response.status).toBe(400)
+    expect(
+      (await castVote({ id: body.poll.id, venueId: 'v1', vote: 'up', previous: 'maybe' })).response
+        .status,
+    ).toBe(400)
   })
 
   it('stores polls in KV with a seven-day TTL when the binding exists', async () => {
