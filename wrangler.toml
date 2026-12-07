@@ -1,0 +1,7 @@
+name = "vennspot"
+compatibility_date = "2026-12-07"
+pages_build_output_dir = "dist"
+
+[[kv_namespaces]]
+binding = "POLLS"
+id = "c754655ba48a40b387981b18d430af81"
