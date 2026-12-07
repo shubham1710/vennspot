@@ -14,12 +14,11 @@ import { findNearestMetro } from './metro'
 import { mockTravelTimes, mockVenuesFor } from './mock'
 
 /**
- * With VITE_MOCK_MODE=true (the default) the app never leaves the browser.
- * Set it to false to use the Cloudflare Pages Functions in `functions/api`,
- * which themselves serve the same sample data until a key is configured.
+ * With a configured Google Places key the app calls the /api proxies.
+ * Without a key it falls back to mock data so the app still runs locally.
  */
 export const MOCK_MODE =
-  (import.meta.env.VITE_MOCK_MODE ?? 'true').toLowerCase() !== 'false'
+  !import.meta.env.VITE_GOOGLE_PLACES_API_KEY
 
 export class ApiError extends Error {
   /** HTTP status, so callers can tell "expired" (404) from "offline" (0). */
