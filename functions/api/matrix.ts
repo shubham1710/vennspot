@@ -1,10 +1,8 @@
-import { mockTravelTimes } from '../../src/lib/mock'
 import { PROFILE_SPEEDS_KMH, haversineMeters } from '../../src/lib/geo'
 import type { TravelProfile } from '../../src/types'
 import { cacheGet, cachePut, hashKey } from '../_lib/cache'
 import {
   isFiniteNumber,
-  isMockMode,
   json,
   type PagesFunction,
 } from '../_lib/http'
@@ -125,14 +123,6 @@ export const onRequest: PagesFunction = async ({ request, env }) => {
 
   const { people, venues } = parsed
   const apiKey = env.ORS_API_KEY
-
-  if (isMockMode(env, Boolean(apiKey))) {
-    return json({
-      travelTimes: mockTravelTimes(people, venues),
-      source: 'mock',
-      estimated: [],
-    })
-  }
 
   const rate = checkRate(`matrix:${clientIp(request)}`, {
     limit: 240,

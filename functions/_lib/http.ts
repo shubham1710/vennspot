@@ -22,7 +22,6 @@ export interface D1DatabaseLike {
 export interface Env {
   GOOGLE_PLACES_API_KEY?: string
   ORS_API_KEY?: string
-  MOCK_MODE?: string
   /** The real database: every group and poll is one row. Free plan, no login. */
   DB?: D1DatabaseLike
   /** Legacy KV namespaces, still read when DB is not bound. */
@@ -45,15 +44,6 @@ export const json = (body: unknown, status = 200): Response =>
     status,
     headers: { 'content-type': 'application/json; charset=utf-8' },
   })
-
-/**
- * Proxies serve the same sample data the browser uses until a real API key is
- * configured, so local development never needs one. MOCK_MODE=true forces it.
- */
-export function isMockMode(env: Env, hasKey: boolean): boolean {
-  if ((env.MOCK_MODE ?? '').toLowerCase() === 'true') return true
-  return !hasKey
-}
 
 export const clampNumber = (value: number, min: number, max: number): number =>
   Math.min(max, Math.max(min, value))

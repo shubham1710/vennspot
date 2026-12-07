@@ -1,10 +1,8 @@
 import { MOOD_TYPES, type MoodType, type Venue } from '../../src/types'
-import { mockVenuesFor } from '../../src/lib/mock'
 import { cacheGet, cachePut } from '../_lib/cache'
 import {
   clampNumber,
   isFiniteNumber,
-  isMockMode,
   json,
   type PagesFunction,
 } from '../_lib/http'
@@ -212,12 +210,6 @@ export const onRequest: PagesFunction = async ({ request, env }) => {
   }
 
   const apiKey = env.GOOGLE_PLACES_API_KEY
-  if (isMockMode(env, Boolean(apiKey))) {
-    return json({
-      venues: mockVenuesFor({ lat, lng }, radiusKm, mood),
-      source: 'mock',
-    })
-  }
 
   // Same zone + mood within a few minutes is the same search: reuse it.
   const cacheKey = `places:v1:${lat.toFixed(3)}:${lng.toFixed(3)}:${radiusKm.toFixed(2)}:${mood}`

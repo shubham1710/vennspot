@@ -46,18 +46,11 @@ afterEach(() => {
 })
 
 describe('/api/places', () => {
-  it('serves sample venues when no key is configured', async () => {
+  it('returns 502 when no Google Places key is configured', async () => {
     const response = await call(places, placesRequest())
-    const body = (await response.json()) as { venues: Array<Record<string, unknown>>; source: string }
 
-    expect(response.status).toBe(200)
-    expect(body.source).toBe('mock')
-    expect(body.venues.length).toBeGreaterThan(0)
-    for (const venue of body.venues) {
-      expect(typeof venue.id).toBe('string')
-      expect(typeof venue.lat).toBe('number')
-      expect(typeof venue.lng).toBe('number')
-    }
+    expect(response.status).toBe(502)
+    expect(((await response.json()) as { error: string }).error).toContain('Google Places')
   })
 
   it('rejects bad coordinates and unknown moods', async () => {
@@ -203,14 +196,17 @@ describe('/api/places', () => {
 })
 
 describe('/api/matrix', () => {
-  it('serves straight-line times in mock mode', async () => {
+  it('estimates straight-line times when no ORS key is configured', async () => {
     const response = await call(matrix, matrixRequest(group))
     const body = (await response.json()) as {
       travelTimes: Record<string, Record<string, number>>
       source: string
+      estimated: string[]
     }
 
-    expect(body.source).toBe('mock')
+    expect(response.status).toBe(200)
+    expect(body.source).toBe('estimate')
+    expect([...body.estimated].sort()).toEqual(['driving-car', 'foot-walking'])
     expect(Object.keys(body.travelTimes)).toEqual(['v1', 'v2'])
     expect(body.travelTimes.v1.a).toBeGreaterThan(0)
     expect(body.travelTimes.v2.b).toBeGreaterThan(body.travelTimes.v1.b)

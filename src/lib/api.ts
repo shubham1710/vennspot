@@ -11,15 +11,11 @@ import type {
   Venue,
 } from '@/types'
 import { findNearestMetro } from './metro'
-import { mockTravelTimes, mockVenuesFor } from './mock'
 
 /**
- * With a configured Google Places key the app calls the /api proxies.
- * Without a key it falls back to mock data so the app still runs locally.
+ * Always calls the live /api proxies. The server-side Functions need a
+ * Google Places key and an ORS key configured as secrets.
  */
-export const MOCK_MODE =
-  !import.meta.env.VITE_GOOGLE_PLACES_API_KEY
-
 export class ApiError extends Error {
   /** HTTP status, so callers can tell "expired" (404) from "offline" (0). */
   readonly status: number
@@ -50,8 +46,6 @@ function withNearestMetro(venue: Venue): Venue {
   return { ...venue, nearestMetro: findNearestMetro(venue) }
 }
 
-const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-
 /** Prefers the proxy's own message, which names the failing upstream. */
 async function failureText(response: Response, endpoint: string): Promise<string> {
   const payload = (await response.json().catch(() => null)) as { error?: string } | null
@@ -59,11 +53,6 @@ async function failureText(response: Response, endpoint: string): Promise<string
 }
 
 export async function fetchVenues(query: VenueQuery): Promise<Venue[]> {
-  if (MOCK_MODE) {
-    await delay(220)
-    return mockVenuesFor(query.center, query.radiusKm, query.mood).map(withNearestMetro)
-  }
-
   const params = new URLSearchParams({
     lat: String(query.center.lat),
     lng: String(query.center.lng),
@@ -83,11 +72,6 @@ export async function fetchTravelTimes(
   participants: Participant[],
   venues: Venue[],
 ): Promise<TravelTimesResult> {
-  if (MOCK_MODE) {
-    await delay(180)
-    return { travelTimes: mockTravelTimes(participants, venues), estimated: [] }
-  }
-
   const response = await fetch('/api/matrix', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
